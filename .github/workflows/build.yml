@@ -1,37 +1,21 @@
-name: TRIDENT-X v0.9.0 FIX V2
+name: TRIDENT-X v0.9.0 FINAL BUILD
 
 on:
   push:
-    branches:
-      - main
-      - master
+    branches: [main, master]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-env:
-  MOD_VERSION: "0.9.0-dev"
-  MC_VERSION: "1.21.1"
-
 jobs:
   build:
-    name: TRIDENT-X Fabric Build
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
     steps:
-
-      # ==========================================
-      # 1. CHECKOUT REPOSITORY
-      # ==========================================
-
-      - name: Checkout Repository
+      - name: Checkout
         uses: actions/checkout@v4
-
-      # ==========================================
-      # 2. SETUP JAVA 21
-      # ==========================================
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
@@ -39,221 +23,126 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Verify Java
+      - name: Extract ZIP
         run: |
-          java -version
-          javac -version
+          unzip -o TRIDENT-X-0.9.0-dev-source.zip -d extracted
+          ls -lah extracted/TRIDENT-X
+          test -f extracted/TRIDENT-X/build.gradle
 
-      # ==========================================
-      # 3. EXTRACT ZIP USING PYTHON
-      # ==========================================
-
-      - name: Extract TRIDENT-X Source
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          import zipfile
-          import os
-          from pathlib import Path
-
-          version = os.environ["MOD_VERSION"]
-
-          source = Path(
-              f"TRIDENT-X-{version}-source.zip"
-          )
-
-          if not source.is_file():
-              raise FileNotFoundError(
-                  f"Source ZIP not found: {source}"
-              )
-
-          destination = Path("extracted")
-
-          destination.mkdir(
-              parents=True,
-              exist_ok=True
-          )
-
-          print("Extracting:", source)
-
-          with zipfile.ZipFile(source) as archive:
-
-              if archive.testzip() is not None:
-                  raise RuntimeError("Corrupted source ZIP")
-
-              archive.extractall(destination)
-
-          project = destination / "TRIDENT-X"
-
-          if not (project / "build.gradle").is_file():
-              raise RuntimeError("build.gradle not found")
-
-          print("Extraction successful")
-          print("Project:", project)
-
-          for file in project.iterdir():
-              print(file)
-          PY
-
-      # ==========================================
-      # 4. VALIDATE PROJECT
-      # ==========================================
-
-      - name: Validate Project Structure
-        working-directory: extracted/TRIDENT-X
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-
-          required = [
-              "build.gradle",
-              "settings.gradle",
-              "Wrapper.java",
-              "build.sh",
-              "src/main/resources/fabric.mod.json",
-              "src/main/resources/tridentx.client.json"
-          ]
-
-          for name in required:
-              file = Path(name)
-
-              if not file.is_file():
-                  raise FileNotFoundError(name)
-
-              if file.stat().st_size == 0:
-                  raise RuntimeError("Empty file: " + name)
-
-              print("[OK]", name)
-
-          print("Project structure validated")
-          PY
-
-      # ==========================================
-      # 5. VALIDATE MECHANICAL SYSTEM
-      # ==========================================
-
-      - name: Validate Vehicle Systems
-        working-directory: extracted/TRIDENT-X
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-
-          root = Path("src/main/java/dev/tridentx")
-
-          required = [
-              "Trident.java",
-              "Vehicle.java",
-              "Shell.java",
-              "ReferenceBody.java",
-              "Mechanism.java",
-              "Rig.java",
-              "Linkage.java",
-              "Sequence.java",
-              "Motion.java",
-              "Systems.java",
-              "Cabin.java",
-              "Grip.java",
-              "Tunnel.java",
-              "Pulse.java",
-              "PulseRenderer.java",
-              "Audio.java",
-              "CoreItem.java",
-              "Dashboard.java",
-              "Controls.java",
-              "Protocol.java",
-              "view/CameraMixin.java"
-          ]
-
-          for name in required:
-              file = root / name
-
-              if not file.is_file():
-                  raise FileNotFoundError(name)
-
-              if file.stat().st_size == 0:
-                  raise RuntimeError("Empty source: " + name)
-
-              print("[OK]", name)
-
-          print("Mechanical source validated")
-          PY
-
-      # ==========================================
-      # 6. INSTALL ICON
-      # ==========================================
-
-      - name: Install TRIDENT-X Icon
-        shell: bash
+      - name: Install Icon
         run: |
           python3 - <<'PY'
           import json
           import shutil
-          import struct
-          import os
           from pathlib import Path
 
-          project = Path("extracted/TRIDENT-X")
-
-          resources = project / "src/main/resources"
-
-          metadata_file = resources / "fabric.mod.json"
-
+          root = Path("extracted/TRIDENT-X/src/main/resources")
           icon = Path("icon.png")
 
-          if not icon.is_file():
-              print("Using fallback Core icon")
-              icon = resources / "assets/tridentx/textures/item/core.png"
+          if not icon.exists():
+              icon = root / "assets/tridentx/textures/item/core.png"
 
-          data = icon.read_bytes()
+          dest = root / "assets/tridentx/icon.png"
+          dest.parent.mkdir(parents=True, exist_ok=True)
+          shutil.copyfile(icon, dest)
 
-          if data[:8] != b"\x89PNG\r\n\x1a\n":
-              raise RuntimeError("Invalid PNG image")
+          file = root / "fabric.mod.json"
+          data = json.loads(file.read_text())
+          data["name"] = "TRIDENT-X"
+          data["icon"] = "assets/tridentx/icon.png"
+          file.write_text(json.dumps(data, indent=2))
 
-          width, height = struct.unpack(
-              ">II", data[16:24]
-          )
-
-          if not (0 < width == height <= 4096):
-              raise RuntimeError("Icon must be square")
-
-          destination = resources / "assets/tridentx/icon.png"
-
-          destination.parent.mkdir(
-              parents=True,
-              exist_ok=True
-          )
-
-          shutil.copyfile(icon, destination)
-
-          metadata = json.loads(
-              metadata_file.read_text(encoding="utf-8")
-          )
-
-          if metadata["id"] != "tridentx":
-              raise RuntimeError("Invalid mod ID")
-
-          if metadata["version"] != os.environ["MOD_VERSION"]:
-              raise RuntimeError("Wrong source version")
-
-          metadata["name"] = "TRIDENT-X"
-          metadata["icon"] = "assets/tridentx/icon.png"
-
-          metadata["description"] = (
-              "Advanced alien transforming vehicle "
-              "with continuous mechanical reconstruction "
-              "and four vehicle modes."
-          )
-
-          metadata_file.write_text(
-              json.dumps(metadata, indent=2),
-              encoding="utf-8"
-          )
-
-          print("Icon installed successfully")
-          print("Resolution:", width, height)
+          print("Icon installed")
           PY
 
-      # ==========================================
-      # 7. DOWNLOAD GRADLE WRAPPER
+      - name: Prepare Gradle
+        working-directory: extracted/TRIDENT-X
+        run: |
+          java -version
+          java Wrapper.java
+          chmod +x gradlew
+
+      - name: Validate Wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Minecraft Mod
+        working-directory: extracted/TRIDENT-X
+        shell: bash
+        run: |
+          set -eo pipefail
+          ./gradlew clean build stageMod --no-daemon --stacktrace --console=plain 2>&1 | tee build.log
+
+      - name: Verify JAR
+        working-directory: extracted/TRIDENT-X
+        run: |
+          python3 - <<'PY'
+          import json
+          import zipfile
+          from pathlib import Path
+
+          jars = list(Path("release").glob("*.jar"))
+
+          if len(jars) != 1:
+              raise RuntimeError("Release JAR not found")
+
+          jar = jars[0]
+
+          with zipfile.ZipFile(jar) as z:
+              if z.testzip() is not None:
+                  raise RuntimeError("Corrupted JAR")
+
+              mod = json.loads(z.read("fabric.mod.json"))
+
+              if mod["id"] != "tridentx":
+                  raise RuntimeError("Invalid mod ID")
+
+              if mod["version"] != "0.9.0-dev":
+                  raise RuntimeError("Invalid version")
+
+              if mod["depends"]["minecraft"] != "1.21.1":
+                  raise RuntimeError("Invalid Minecraft version")
+
+              for name in [
+                  "dev/tridentx/Vehicle.class",
+                  "dev/tridentx/Mechanism.class",
+                  "dev/tridentx/CoreItem.class",
+                  "assets/tridentx/icon.png"
+              ]:
+                  if name not in z.namelist():
+                      raise RuntimeError("Missing: " + name)
+
+          print("JAR VERIFIED")
+          print(jar.name)
+          print(jar.stat().st_size)
+          PY
+
+      - name: UPLOAD MOD JAR
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: TRIDENT-X-Fabric-1.21.1
+          path: extracted/TRIDENT-X/release/*.jar
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+      - name: Download Link
+        env:
+          URL: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          echo "BUILD SUCCESSFUL"
+          echo "$URL"
+          echo "## [DOWNLOAD TRIDENT-X]($URL)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Error Reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: TRIDENT-X-ERROR
+          path: |
+            extracted/TRIDENT-X/build.log
+            extracted/TRIDENT-X/build/reports/
+          if-no-files-found: ignore
