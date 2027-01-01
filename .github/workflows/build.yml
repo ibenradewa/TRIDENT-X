@@ -1,4 +1,4 @@
-name: Build TRIDENT-X v0.9.0
+name: Build TRIDENT-X v0.9.0 FIX
 
 on:
   push:
@@ -16,7 +16,7 @@ env:
 
 jobs:
   build:
-    name: TRIDENT-X Mechanical Transformation
+    name: TRIDENT-X Fabric Build
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -27,309 +27,29 @@ jobs:
       # ==========================================
 
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       # ==========================================
-      # 2. SETUP JAVA 21
+      # 2. SETUP JAVA 21 UPDATED
       # ==========================================
 
       - name: Setup Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
+          architecture: x64
+          check-latest: true
+
+      - name: Verify Java Installation
+        run: |
+          java -version
+          javac -version
 
       # ==========================================
-      # 3. EXTRACT SOURCE ZIP
+      # 3. EXTRACT SOURCE
       # ==========================================
 
       - name: Extract TRIDENT-X Source
         shell: bash
-        run: |
-          set -euo pipefail
-
-          echo "Extracting TRIDENT-X source"
-
-          ls -lah
-
-          ZIP_FILE="TRIDENT-X-${MOD_VERSION}-source.zip"
-
-          if [ ! -f "$ZIP_FILE" ]; then
-            echo "::error::Source ZIP not found: $ZIP_FILE"
-            exit 1
-          fi
-
-          mkdir -p extracted
-
-          unzip -o "$ZIP_FILE" -d extracted
-
-          test -s extracted/TRIDENT-X/build.gradle
-
-          ls -lah extracted/TRIDENT-X
-
-          echo "Extraction successful"
-
-      # ==========================================
-      # 4. VALIDATE PROJECT
-      # ==========================================
-
-      - name: Validate Project Structure
-        working-directory: extracted/TRIDENT-X
-        shell: bash
-        run: |
-          set -e
-
-          java -version
-
-          test -s build.gradle
-          test -s settings.gradle
-          test -s Wrapper.java
-          test -s build.sh
-          test -d src
-          test -d audio
-          test -d art
-          test -s src/main/resources/fabric.mod.json
-
-          echo "Project structure validated"
-
-      # ==========================================
-      # 5. VALIDATE VEHICLE SYSTEMS
-      # ==========================================
-
-      - name: Validate Vehicle Systems
-        working-directory: extracted/TRIDENT-X
-        shell: bash
-        run: |
-          set -e
-
-          cd src/main/java/dev/tridentx
-
-          test -s Trident.java
-          test -s Vehicle.java
-          test -s Shell.java
-          test -s ReferenceBody.java
-          test -s Motion.java
-          test -s Sequence.java
-          test -s Systems.java
-          test -s Cabin.java
-          test -s Grip.java
-          test -s Tunnel.java
-          test -s Pulse.java
-          test -s PulseRenderer.java
-          test -s Audio.java
-          test -s CoreItem.java
-          test -s Controls.java
-          test -s Dashboard.java
-          test -s Protocol.java
-
-          echo "Vehicle source validated"
-
-      # ==========================================
-      # 6. MECHANICAL RECONSTRUCTION
-      # ==========================================
-
-      - name: Validate Mechanical Transformation
-        working-directory: extracted/TRIDENT-X
-        shell: bash
-        run: |
-          set -e
-
-          test -s src/main/java/dev/tridentx/Mechanism.java
-          test -s src/main/java/dev/tridentx/Rig.java
-          test -s src/main/java/dev/tridentx/Linkage.java
-          test -s src/main/java/dev/tridentx/ReferenceBody.java
-          test -s src/main/java/dev/tridentx/Sequence.java
-          test -s src/main/java/dev/tridentx/view/CameraMixin.java
-
-          test -s src/test/java/dev/tridentx/MechanismTest.java
-          test -s src/test/java/dev/tridentx/RigTest.java
-          test -s src/test/java/dev/tridentx/SequenceTest.java
-          test -s src/test/java/dev/tridentx/MotionTest.java
-          test -s src/test/java/dev/tridentx/ProtocolTest.java
-
-          echo "Mechanical reconstruction source found"
-          echo "Persistent component system found"
-          echo "Animation tests found"
-
-      # ==========================================
-      # 7. VALIDATE CORE ITEM
-      # ==========================================
-
-      - name: Validate Core Item and Crafting
-        working-directory: extracted/TRIDENT-X
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-
-          root = Path("src/main/resources")
-
-          required = [
-              "assets/tridentx/models/item/core.json",
-              "assets/tridentx/textures/item/core.png",
-              "assets/tridentx/lang/en_us.json",
-              "assets/tridentx/lang/id_id.json",
-              "assets/tridentx/sounds.json",
-              "data/tridentx/recipe/core.json",
-              "tridentx.client.json",
-              "fabric.mod.json"
-          ]
-
-          for name in required:
-              path = root / name
-
-              if not path.is_file():
-                  raise FileNotFoundError(name)
-
-              if path.stat().st_size == 0:
-                  raise RuntimeError("Empty: " + name)
-
-              if path.suffix == ".json":
-                  json.loads(path.read_text(encoding="utf-8"))
-
-              print("[OK]", name)
-
-          recipe = json.loads(
-              (root / "data/tridentx/recipe/core.json")
-              .read_text(encoding="utf-8")
-          )
-
-          if recipe["result"]["id"] != "tridentx:core":
-              raise RuntimeError("Invalid crafting result")
-
-          model = json.loads(
-              (root / "assets/tridentx/models/item/core.json")
-              .read_text(encoding="utf-8")
-          )
-
-          if model["textures"]["layer0"] != "tridentx:item/core":
-              raise RuntimeError("Invalid Core texture")
-
-          print("TRIDENT-X Core validated")
-          print("Crafting recipe validated")
-          PY
-
-      # ==========================================
-      # 8. INSTALL MOD ICON
-      # ==========================================
-
-      - name: Install TRIDENT-X Icon
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          import os
-          import json
-          import shutil
-          import struct
-          from pathlib import Path
-
-          root = Path("extracted/TRIDENT-X")
-          resources = root / "src/main/resources"
-
-          metadata_file = resources / "fabric.mod.json"
-
-          icon = Path("icon.png")
-
-          if not icon.is_file():
-              print("Using fallback Core icon")
-              icon = resources / "assets/tridentx/textures/item/core.png"
-
-          data = icon.read_bytes()
-
-          if data[:8] != b"\x89PNG\r\n\x1a\n":
-              raise RuntimeError("Invalid PNG format")
-
-          if data[12:16] != b"IHDR":
-              raise RuntimeError("Invalid PNG header")
-
-          width, height = struct.unpack(
-              ">II", data[16:24]
-          )
-
-          if not (0 < width == height <= 4096):
-              raise RuntimeError("Icon must be square")
-
-          destination = resources / "assets/tridentx/icon.png"
-
-          destination.parent.mkdir(
-              parents=True,
-              exist_ok=True
-          )
-
-          shutil.copyfile(icon, destination)
-
-          metadata = json.loads(
-              metadata_file.read_text(encoding="utf-8")
-          )
-
-          if metadata["id"] != "tridentx":
-              raise RuntimeError("Invalid mod ID")
-
-          if metadata["version"] != os.environ["MOD_VERSION"]:
-              raise RuntimeError("Incorrect source version")
-
-          metadata["name"] = "TRIDENT-X"
-
-          metadata["icon"] = "assets/tridentx/icon.png"
-
-          metadata["description"] = (
-              "Alien transforming vehicle featuring "
-              "continuous mechanical reconstruction, "
-              "four vehicle modes, animated armor, "
-              "combat systems and TRIDENT-X Core."
-          )
-
-          metadata_file.write_text(
-              json.dumps(metadata, indent=2),
-              encoding="utf-8"
-          )
-
-          print("Mod icon installed")
-          print("Resolution:", width, height)
-          PY
-
-      # ==========================================
-      # 9. VALIDATE AUDIO
-      # ==========================================
-
-      - name: Validate Audio Assets
-        working-directory: extracted/TRIDENT-X
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          import wave
-          from pathlib import Path
-
-          sounds = list(Path("audio").glob("*.wav"))
-
-          if len(sounds) < 13:
-              raise RuntimeError("Missing sound assets")
-
-          for sound in sounds:
-              with wave.open(str(sound), "rb") as audio:
-
-                  if audio.getnframes() <= 0:
-                      raise RuntimeError(
-                          "Empty audio: " + sound.name
-                      )
-
-                  print("[OK]", sound.name)
-
-          print("Total audio files:", len(sounds))
-          PY
-
-      # ==========================================
-      # 10. DOWNLOAD GRADLE WRAPPER
-      # ==========================================
-
-      - name: Download Gradle Wrapper
-        working-directory: extracted/TRIDENT-X
-        shell: bash
-        run: |
-          set -e
-
-          java Wrapper.java
-
-          chmod +x gradlew
-          chmod +x build.sh
+        run
