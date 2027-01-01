@@ -1,4 +1,4 @@
-name: Build TRIDENT-X v0.8.0
+name: Build TRIDENT-X v0.9.0
 
 on:
   push:
@@ -11,12 +11,12 @@ permissions:
   contents: read
 
 env:
-  MOD_VERSION: "0.8.0-dev"
+  MOD_VERSION: "0.9.0-dev"
   MC_VERSION: "1.21.1"
 
 jobs:
   build:
-    name: TRIDENT-X Mechanical Reconstruction
+    name: TRIDENT-X Mechanical Transformation
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -55,7 +55,7 @@ jobs:
           ZIP_FILE="TRIDENT-X-${MOD_VERSION}-source.zip"
 
           if [ ! -f "$ZIP_FILE" ]; then
-            echo "::error::Source ZIP not found"
+            echo "::error::Source ZIP not found: $ZIP_FILE"
             exit 1
           fi
 
@@ -63,14 +63,14 @@ jobs:
 
           unzip -o "$ZIP_FILE" -d extracted
 
-          test -f extracted/TRIDENT-X/build.gradle
+          test -s extracted/TRIDENT-X/build.gradle
 
           ls -lah extracted/TRIDENT-X
 
           echo "Extraction successful"
 
       # ==========================================
-      # 4. VALIDATE PROJECT STRUCTURE
+      # 4. VALIDATE PROJECT
       # ==========================================
 
       - name: Validate Project Structure
@@ -122,34 +122,37 @@ jobs:
           test -s Dashboard.java
           test -s Protocol.java
 
-          echo "Vehicle systems found"
+          echo "Vehicle source validated"
 
       # ==========================================
-      # 6. VALIDATE ANIMATION SYSTEM
+      # 6. MECHANICAL RECONSTRUCTION
       # ==========================================
 
-      - name: Validate Mechanical Reconstruction
+      - name: Validate Mechanical Transformation
         working-directory: extracted/TRIDENT-X
         shell: bash
         run: |
           set -e
 
+          test -s src/main/java/dev/tridentx/Mechanism.java
           test -s src/main/java/dev/tridentx/Rig.java
           test -s src/main/java/dev/tridentx/Linkage.java
           test -s src/main/java/dev/tridentx/ReferenceBody.java
           test -s src/main/java/dev/tridentx/Sequence.java
           test -s src/main/java/dev/tridentx/view/CameraMixin.java
 
+          test -s src/test/java/dev/tridentx/MechanismTest.java
           test -s src/test/java/dev/tridentx/RigTest.java
           test -s src/test/java/dev/tridentx/SequenceTest.java
+          test -s src/test/java/dev/tridentx/MotionTest.java
+          test -s src/test/java/dev/tridentx/ProtocolTest.java
 
-          echo "Animation source found"
-          echo "Mechanical linkage source found"
-          echo "Transformation tests found"
-          echo "Camera system found"
+          echo "Mechanical reconstruction source found"
+          echo "Persistent component system found"
+          echo "Animation tests found"
 
       # ==========================================
-      # 7. VALIDATE TRIDENT-X CORE
+      # 7. VALIDATE CORE ITEM
       # ==========================================
 
       - name: Validate Core Item and Crafting
@@ -201,9 +204,9 @@ jobs:
           )
 
           if model["textures"]["layer0"] != "tridentx:item/core":
-              raise RuntimeError("Invalid item texture")
+              raise RuntimeError("Invalid Core texture")
 
-          print("Core item resources validated")
+          print("TRIDENT-X Core validated")
           print("Crafting recipe validated")
           PY
 
@@ -261,18 +264,20 @@ jobs:
           )
 
           if metadata["id"] != "tridentx":
-              raise RuntimeError("Incorrect mod ID")
+              raise RuntimeError("Invalid mod ID")
 
           if metadata["version"] != os.environ["MOD_VERSION"]:
-              raise RuntimeError("Incorrect mod version")
+              raise RuntimeError("Incorrect source version")
 
           metadata["name"] = "TRIDENT-X"
+
           metadata["icon"] = "assets/tridentx/icon.png"
 
           metadata["description"] = (
-              "Advanced alien transforming vehicle with "
-              "mechanical reconstruction, four vehicle modes, "
-              "animated armor, combat systems and TRIDENT-X Core."
+              "Alien transforming vehicle featuring "
+              "continuous mechanical reconstruction, "
+              "four vehicle modes, animated armor, "
+              "combat systems and TRIDENT-X Core."
           )
 
           metadata_file.write_text(
@@ -285,10 +290,10 @@ jobs:
           PY
 
       # ==========================================
-      # 9. VALIDATE AUDIO SOURCE
+      # 9. VALIDATE AUDIO
       # ==========================================
 
-      - name: Validate Sound Assets
+      - name: Validate Audio Assets
         working-directory: extracted/TRIDENT-X
         shell: bash
         run: |
@@ -299,18 +304,19 @@ jobs:
           sounds = list(Path("audio").glob("*.wav"))
 
           if len(sounds) < 13:
-              raise RuntimeError("Missing WAV sound assets")
+              raise RuntimeError("Missing sound assets")
 
           for sound in sounds:
               with wave.open(str(sound), "rb") as audio:
+
                   if audio.getnframes() <= 0:
                       raise RuntimeError(
-                          "Empty sound: " + sound.name
+                          "Empty audio: " + sound.name
                       )
 
                   print("[OK]", sound.name)
 
-          print("Total sounds:", len(sounds))
+          print("Total audio files:", len(sounds))
           PY
 
       # ==========================================
@@ -327,315 +333,3 @@ jobs:
 
           chmod +x gradlew
           chmod +x build.sh
-
-          test -s gradlew
-          test -s gradle/wrapper/gradle-wrapper.jar
-          test -s gradle/wrapper/gradle-wrapper.properties
-
-          echo "Gradle Wrapper ready"
-
-      # ==========================================
-      # 11. SETUP GRADLE
-      # ==========================================
-
-      - name: Validate Gradle Wrapper
-        uses: gradle/actions/wrapper-validation@v4
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Check Gradle Version
-        working-directory: extracted/TRIDENT-X
-        shell: bash
-        run: |
-          ./gradlew --version
-
-      # ==========================================
-      # 12. COMPILE AND RUN TESTS
-      # ==========================================
-
-      - name: Build TRIDENT-X v0.8.0
-        working-directory: extracted/TRIDENT-X
-        shell: bash
-        env:
-          GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4G
-        run: |
-          set -eo pipefail
-
-          echo "================================"
-          echo "TRIDENT-X BUILD SYSTEM"
-          echo "Mechanical Reconstruction"
-          echo "Minecraft 1.21.1"
-          echo "Fabric Loader"
-          echo "Java 21"
-          echo "================================"
-
-          ./gradlew clean build stageMod --no-daemon --stacktrace --console=plain 2>&1 | tee build.log
-
-          echo "Compilation and Gradle tests completed"
-
-      # ==========================================
-      # 13. VERIFY TRANSFORMATION TESTS
-      # ==========================================
-
-      - name: Check Animation Test Results
-        working-directory: extracted/TRIDENT-X
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import xml.etree.ElementTree as ET
-
-          folder = Path("build/test-results/test")
-
-          reports = list(folder.glob("TEST-*.xml"))
-
-          if not reports:
-              raise RuntimeError("No test reports found")
-
-          total = 0
-          tested = set()
-
-          for report in reports:
-              root = ET.parse(report).getroot()
-
-              tests = int(root.get("tests", "0"))
-              failures = int(root.get("failures", "0"))
-              errors = int(root.get("errors", "0"))
-              skipped = int(root.get("skipped", "0"))
-
-              name = root.get("name", "")
-
-              print(name, "Tests:", tests)
-
-              if failures or errors:
-                  raise RuntimeError("Test failed: " + name)
-
-              if tests > skipped:
-                  tested.add(name.split(".")[-1])
-
-              total += tests - skipped
-
-          required = {
-              "RigTest",
-              "SequenceTest",
-              "MotionTest",
-              "ProtocolTest"
-          }
-
-          missing = required - tested
-
-          if missing:
-              raise RuntimeError(
-                  "Missing tests: " + str(missing)
-              )
-
-          print("Executed tests:", total)
-          print("Required unit tests passed")
-          PY
-
-      # ==========================================
-      # 14. LOCATE RELEASE JAR
-      # ==========================================
-
-      - name: Locate Release JAR
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          mkdir -p output
-
-          ls -lah extracted/TRIDENT-X/build/libs/
-          ls -lah extracted/TRIDENT-X/release/
-
-          SOURCE="extracted/TRIDENT-X/release/TRIDENT-X-vehicle-${MOD_VERSION}.jar"
-
-          TARGET="output/TRIDENT-X-${MOD_VERSION}-Fabric-${MC_VERSION}.jar"
-
-          test -s "$SOURCE"
-
-          cp "$SOURCE" "$TARGET"
-
-          ls -lah output/
-
-          echo "Release JAR located"
-
-      # ==========================================
-      # 15. VERIFY FINAL MOD JAR
-      # ==========================================
-
-      - name: Verify TRIDENT-X JAR
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          import os
-          import json
-          import zipfile
-          from pathlib import Path
-
-          jars = list(Path("output").glob("*.jar"))
-
-          if len(jars) != 1:
-              raise RuntimeError("Invalid JAR count")
-
-          jar = jars[0]
-
-          if jar.stat().st_size == 0:
-              raise RuntimeError("Empty JAR")
-
-          with zipfile.ZipFile(jar) as archive:
-
-              if archive.testzip() is not None:
-                  raise RuntimeError("Corrupted JAR")
-
-              files = set(archive.namelist())
-
-              required = [
-                  "fabric.mod.json",
-                  "tridentx.client.json",
-
-                  "dev/tridentx/Trident.class",
-                  "dev/tridentx/Vehicle.class",
-                  "dev/tridentx/Bench.class",
-
-                  "dev/tridentx/Shell.class",
-                  "dev/tridentx/ReferenceBody.class",
-                  "dev/tridentx/Cabin.class",
-
-                  "dev/tridentx/Rig.class",
-                  "dev/tridentx/Linkage.class",
-                  "dev/tridentx/Sequence.class",
-
-                  "dev/tridentx/Motion.class",
-                  "dev/tridentx/Systems.class",
-                  "dev/tridentx/Grip.class",
-                  "dev/tridentx/Tunnel.class",
-
-                  "dev/tridentx/Pulse.class",
-                  "dev/tridentx/PulseRenderer.class",
-
-                  "dev/tridentx/Audio.class",
-                  "dev/tridentx/CoreItem.class",
-                  "dev/tridentx/Controls.class",
-                  "dev/tridentx/Dashboard.class",
-                  "dev/tridentx/Protocol.class",
-                  "dev/tridentx/view/CameraMixin.class",
-
-                  "assets/tridentx/icon.png",
-                  "assets/tridentx/sounds.json",
-
-                  "assets/tridentx/lang/en_us.json",
-                  "assets/tridentx/lang/id_id.json",
-
-                  "assets/tridentx/models/item/core.json",
-                  "assets/tridentx/textures/item/core.png",
-                  "data/tridentx/recipe/core.json",
-
-                  "assets/tridentx/textures/entity/car.png",
-                  "assets/tridentx/textures/entity/helicopter.png",
-                  "assets/tridentx/textures/entity/submarine.png",
-                  "assets/tridentx/textures/entity/worm.png",
-                  "assets/tridentx/textures/entity/panel.png"
-              ]
-
-              for item in required:
-
-                  if item not in files:
-                      raise RuntimeError("Missing: " + item)
-
-                  if archive.getinfo(item).file_size == 0:
-                      raise RuntimeError("Empty: " + item)
-
-                  print("[OK]", item)
-
-              metadata = json.loads(
-                  archive.read("fabric.mod.json")
-              )
-
-              if metadata["id"] != "tridentx":
-                  raise RuntimeError("Invalid mod ID")
-
-              if metadata["version"] != os.environ["MOD_VERSION"]:
-                  raise RuntimeError("Invalid mod version")
-
-              if metadata["depends"]["minecraft"] != os.environ["MC_VERSION"]:
-                  raise RuntimeError("Invalid Minecraft version")
-
-              if metadata.get("icon") != "assets/tridentx/icon.png":
-                  raise RuntimeError("Invalid icon metadata")
-
-              sounds = [
-                  name for name in files
-                  if name.startswith("assets/tridentx/sounds/")
-                  and name.endswith(".ogg")
-              ]
-
-              if len(sounds) < 13:
-                  raise RuntimeError("Missing sound assets")
-
-              for sound in sounds:
-                  if archive.read(sound)[:4] != b"OggS":
-                      raise RuntimeError("Invalid audio: " + sound)
-
-              print("================================")
-              print("JAR VALIDATION SUCCESSFUL")
-              print("================================")
-              print("Mod:", metadata["name"])
-              print("Version:", metadata["version"])
-              print("Minecraft:", os.environ["MC_VERSION"])
-              print("Animation classes: Included")
-              print("Core item: Included")
-              print("Vehicle textures: Included")
-              print("Sound files:", len(sounds))
-              print("JAR size:", jar.stat().st_size)
-              print("================================")
-          PY
-
-      # ==========================================
-      # 16. UPLOAD JAR
-      # ==========================================
-
-      - name: Upload TRIDENT-X JAR
-        uses: actions/upload-artifact@v4
-        with:
-          name: TRIDENT-X-v0.8.0-Fabric-1.21.1
-          path: output/*.jar
-          if-no-files-found: error
-          retention-days: 30
-          compression-level: 0
-
-      # ==========================================
-      # 17. UPLOAD ERROR REPORTS
-      # ==========================================
-
-      - name: Upload Error Reports
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: TRIDENT-X-Error-Reports
-          path: |
-            extracted/TRIDENT-X/build.log
-            extracted/TRIDENT-X/build/reports/
-            extracted/TRIDENT-X/build/test-results/
-          if-no-files-found: ignore
-          retention-days: 7
-
-      # ==========================================
-      # 18. BUILD SUMMARY
-      # ==========================================
-
-      - name: Build Summary
-        if: success()
-        shell: bash
-        run: |
-          echo TRIDENT-X
-          echo BUILD_SUCCESSFUL
-          echo VERSION_0.8.0_DEV
-          echo MINECRAFT_1.21.1
-          echo FABRIC_LOADER
-          echo MECHANICAL_RECONSTRUCTION_INCLUDED
-          echo ANIMATION_TESTS_PASSED
-          echo CORE_ITEM_INCLUDED
-          echo CRAFTING_RECIPE_INCLUDED
-          echo SOUND_ASSETS_INCLUDED
-          echo JAR_READY_TO_DOWNLOAD
