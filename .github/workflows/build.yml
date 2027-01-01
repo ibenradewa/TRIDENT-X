@@ -14,7 +14,7 @@ jobs:
   build:
     name: TRIDENT-X Fabric 1.21.1
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
 
     steps:
       - name: Checkout repository
@@ -26,17 +26,82 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Check project structure
+      - name: Extract TRIDENT-X ZIP
+        shell: bash
         run: |
+          set -euo pipefail
+
+          echo "Searching for TRIDENT-X source..."
+
+          if [ -f "build.gradle" ]; then
+            echo "Source already extracted"
+            PROJECT_DIR="$GITHUB_WORKSPACE"
+          else
+            ZIP_FILE=$(find . -maxdepth 1 \
+              -type f -iname "TRIDENT-X*.zip" \
+              | sort -V | tail -n 1)
+
+            if [ -z "$ZIP_FILE" ]; then
+              echo "::error::TRIDENT-X ZIP not found"
+              exit 1
+            fi
+
+            echo "Found: $ZIP_FILE"
+
+            mkdir -p extracted
+            unzip -o "$ZIP_FILE" -d extracted
+
+            GRADLE_FILE=$(find extracted \
+              -type f -name "build.gradle" \
+              -print -quit)
+
+            if [ -z "$GRADLE_FILE" ]; then
+              echo "::error::build.gradle not found"
+              exit 1
+            fi
+
+            PROJECT_DIR=$(realpath "$(dirname "$GRADLE_FILE")")
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Project directory: $PROJECT_DIR"
+          ls -la "$PROJECT_DIR"
+
+      - name: Validate project structure
+        shell: bash
+        run: |
+          set -e
+          cd "$PROJECT_DIR"
+
           java -version
-          ls -la
+
           test -f build.gradle
           test -f settings.gradle
           test -f Wrapper.java
+          test -f build.sh
           test -d src
+          test -d audio
+          test -d art
+          test -f src/main/resources/fabric.mod.json
+
+          echo "Project structure validated"
 
       - name: Download Gradle Wrapper
-        run: java Wrapper.java
+        shell: bash
+        run: |
+          set -e
+          cd "$PROJECT_DIR"
+
+          java Wrapper.java
+
+          chmod +x gradlew
+          chmod +x build.sh
+
+          test -s gradlew
+          test -s gradle/wrapper/gradle-wrapper.jar
+
+          echo "Gradle Wrapper ready"
 
       - name: Validate Gradle Wrapper
         uses: gradle/actions/wrapper-validation@v4
@@ -44,70 +109,137 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Prepare build
+      - name: Check Gradle
+        shell: bash
         run: |
-          chmod +x gradlew
-          chmod +x build.sh
+          cd "$PROJECT_DIR"
           ./gradlew --version
 
-      - name: Compile TRIDENT-X
+      - name: Build TRIDENT-X Mod
         shell: bash
         run: |
           set -eo pipefail
+          cd "$PROJECT_DIR"
+
+          echo "Starting TRIDENT-X build..."
+
           ./gradlew clean build stageMod \
             --no-daemon \
             --stacktrace \
-            --console=plain 2>&1 | tee build.log
+            --console=plain \
+            -Dorg.gradle.jvmargs="-Xmx4G" \
+            2>&1 | tee "$GITHUB_WORKSPACE/build.log"
 
-      - name: Validate mod JAR
+          echo "Build completed"
+
+      - name: Locate compiled JAR
+        shell: bash
+        run: |
+          set -e
+          cd "$PROJECT_DIR"
+
+          echo "Checking compiled files..."
+
+          ls -lah build/libs/
+          ls -lah release/
+
+          mkdir -p "$GITHUB_WORKSPACE/output"
+
+          mapfile -t JARS < <(
+            find release -maxdepth 1 \
+              -type f -name "*.jar" \
+              ! -name "*-sources.jar" \
+              ! -name "*-javadoc.jar" \
+              ! -name "*-dev.jar.jar"
+          )
+
+          if [ "${#JARS[@]}" -ne 1 ]; then
+            echo "::error::Expected one release JAR"
+            exit 1
+          fi
+
+          test -s "${JARS[0]}"
+
+          cp "${JARS[0]}" \
+            "$GITHUB_WORKSPACE/output/TRIDENT-X-0.4.0-dev-Fabric-1.21.1.jar"
+
+      - name: Verify Minecraft Mod
+        shell: bash
         run: |
           python3 - <<'PY'
           import json
           import zipfile
           from pathlib import Path
 
-          jars = list(Path("release").glob("*.jar"))
+          jars = list(Path("output").glob("*.jar"))
 
           if len(jars) != 1:
-              raise RuntimeError("Expected exactly one release JAR")
+              raise RuntimeError("Invalid JAR count")
 
           jar = jars[0]
 
           if jar.stat().st_size == 0:
-              raise RuntimeError("JAR is empty")
+              raise RuntimeError("Empty JAR")
 
           with zipfile.ZipFile(jar) as z:
               if z.testzip() is not None:
-                  raise RuntimeError("Corrupted archive")
+                  raise RuntimeError("Corrupted JAR")
+
+              files = set(z.namelist())
+
+              required = [
+                  "fabric.mod.json",
+                  "dev/tridentx/Trident.class",
+                  "dev/tridentx/Vehicle.class",
+                  "dev/tridentx/Bench.class",
+                  "dev/tridentx/Pulse.class",
+                  "assets/tridentx/sounds.json",
+                  "assets/tridentx/textures/entity/car.png",
+                  "assets/tridentx/textures/entity/worm.png",
+                  "assets/tridentx/textures/entity/helicopter.png",
+                  "assets/tridentx/textures/entity/submarine.png"
+              ]
+
+              for item in required:
+                  if item not in files:
+                      raise RuntimeError("Missing: " + item)
 
               metadata = json.loads(z.read("fabric.mod.json"))
 
-              assert metadata["id"] == "tridentx"
-              assert metadata["depends"]["minecraft"] == "1.21.1"
-              assert "dev/tridentx/Vehicle.class" in z.namelist()
-              assert "dev/tridentx/Trident.class" in z.namelist()
+              if metadata["id"] != "tridentx":
+                  raise RuntimeError("Invalid mod ID")
 
-          print("TRIDENT-X JAR validation successful")
-          print("File:", jar)
-          print("Size:", jar.stat().st_size, "bytes")
+              if metadata["depends"]["minecraft"] != "1.21.1":
+                  raise RuntimeError("Invalid Minecraft version")
+
+              sounds = [
+                  f for f in files
+                  if f.endswith(".ogg")
+              ]
+
+              print("Mod ID:", metadata["id"])
+              print("Version:", metadata["version"])
+              print("Sound files:", len(sounds))
+              print("JAR size:", jar.stat().st_size)
+              print("JAR validation successful")
           PY
 
       - name: Upload TRIDENT-X JAR
         uses: actions/upload-artifact@v4
         with:
           name: TRIDENT-X-Fabric-1.21.1
-          path: release/*.jar
+          path: output/*.jar
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload error reports
+      - name: Upload Error Reports
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: TRIDENT-X-Error-Reports
           path: |
             build.log
-            build/reports/
-            build/test-results/
+            **/build/reports/
+            **/build/test-results/
           if-no-files-found: ignore
           retention-days: 7
