@@ -1,0 +1,113 @@
+name: Build TRIDENT-X
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: TRIDENT-X Fabric 1.21.1
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Check project structure
+        run: |
+          java -version
+          ls -la
+          test -f build.gradle
+          test -f settings.gradle
+          test -f Wrapper.java
+          test -d src
+
+      - name: Download Gradle Wrapper
+        run: java Wrapper.java
+
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare build
+        run: |
+          chmod +x gradlew
+          chmod +x build.sh
+          ./gradlew --version
+
+      - name: Compile TRIDENT-X
+        shell: bash
+        run: |
+          set -eo pipefail
+          ./gradlew clean build stageMod \
+            --no-daemon \
+            --stacktrace \
+            --console=plain 2>&1 | tee build.log
+
+      - name: Validate mod JAR
+        run: |
+          python3 - <<'PY'
+          import json
+          import zipfile
+          from pathlib import Path
+
+          jars = list(Path("release").glob("*.jar"))
+
+          if len(jars) != 1:
+              raise RuntimeError("Expected exactly one release JAR")
+
+          jar = jars[0]
+
+          if jar.stat().st_size == 0:
+              raise RuntimeError("JAR is empty")
+
+          with zipfile.ZipFile(jar) as z:
+              if z.testzip() is not None:
+                  raise RuntimeError("Corrupted archive")
+
+              metadata = json.loads(z.read("fabric.mod.json"))
+
+              assert metadata["id"] == "tridentx"
+              assert metadata["depends"]["minecraft"] == "1.21.1"
+              assert "dev/tridentx/Vehicle.class" in z.namelist()
+              assert "dev/tridentx/Trident.class" in z.namelist()
+
+          print("TRIDENT-X JAR validation successful")
+          print("File:", jar)
+          print("Size:", jar.stat().st_size, "bytes")
+          PY
+
+      - name: Upload TRIDENT-X JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: TRIDENT-X-Fabric-1.21.1
+          path: release/*.jar
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload error reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: TRIDENT-X-Error-Reports
+          path: |
+            build.log
+            build/reports/
+            build/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
