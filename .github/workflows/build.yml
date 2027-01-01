@@ -100,4 +100,281 @@ jobs:
           test -s assets/tridentx/lang/en_us.json
           test -s assets/tridentx/lang/id_id.json
           test -s data/tridentx/recipe/core.json
-          echo "Core
+          echo "Core item resources found"
+
+      # 7. INSTALL MOD ICON
+
+      - name: Install Mod Icon
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import shutil
+          import struct
+          from pathlib import Path
+
+          root = Path("extracted/TRIDENT-X")
+          resources = root / "src/main/resources"
+          metadata = resources / "fabric.mod.json"
+
+          source = Path("icon.png")
+
+          if not source.is_file():
+              source = resources / "assets/tridentx/textures/item/core.png"
+              print("Using fallback icon")
+
+          data = source.read_bytes()
+
+          if data[:8] != b"\x89PNG\r\n\x1a\n":
+              raise RuntimeError("Invalid PNG icon")
+
+          width, height = struct.unpack(">II", data[16:24])
+
+          if not (0 < width == height <= 4096):
+              raise RuntimeError("Icon must be square")
+
+          destination = resources / "assets/tridentx/icon.png"
+          destination.parent.mkdir(parents=True, exist_ok=True)
+
+          shutil.copyfile(source, destination)
+
+          mod = json.loads(metadata.read_text(encoding="utf-8"))
+
+          if mod["id"] != "tridentx":
+              raise RuntimeError("Invalid mod ID")
+
+          if mod["version"] != "0.6.0-dev":
+              raise RuntimeError("Incorrect mod version")
+
+          mod["name"] = "TRIDENT-X"
+          mod["icon"] = "assets/tridentx/icon.png"
+
+          mod["description"] = (
+              "Alien transforming vehicle featuring "
+              "Submarine, Attack Helicopter, Sports Car, "
+              "Alien Sand Worm and TRIDENT-X Core."
+          )
+
+          metadata.write_text(
+              json.dumps(mod, indent=2),
+              encoding="utf-8"
+          )
+
+          print("Mod icon installed")
+          print("Icon resolution:", width, height)
+          PY
+
+      # 8. DOWNLOAD GRADLE WRAPPER
+
+      - name: Download Gradle Wrapper
+        working-directory: extracted/TRIDENT-X
+        shell: bash
+        run: |
+          set -e
+          java Wrapper.java
+          chmod +x gradlew
+          chmod +x build.sh
+          test -s gradlew
+          test -s gradle/wrapper/gradle-wrapper.jar
+          test -s gradle/wrapper/gradle-wrapper.properties
+          echo "Gradle Wrapper ready"
+
+      # 9. VALIDATE GRADLE WRAPPER
+
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      # 10. SETUP GRADLE
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Check Gradle Version
+        working-directory: extracted/TRIDENT-X
+        shell: bash
+        run: |
+          ./gradlew --version
+
+      # 11. BUILD MINECRAFT MOD
+
+      - name: Build TRIDENT-X
+        working-directory: extracted/TRIDENT-X
+        shell: bash
+        env:
+          GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4G
+        run: |
+          set -eo pipefail
+          echo "Starting TRIDENT-X compilation"
+          echo "Minecraft 1.21.1"
+          echo "Fabric Loader"
+          echo "Java 21"
+          ./gradlew clean build stageMod --no-daemon --stacktrace --console=plain 2>&1 | tee build.log
+          echo "Compilation completed"
+
+      # 12. LOCATE RELEASE JAR
+
+      - name: Locate Release JAR
+        shell: bash
+        run: |
+          set -e
+          mkdir -p output
+          ls -lah extracted/TRIDENT-X/build/libs/
+          ls -lah extracted/TRIDENT-X/release/
+          test -s extracted/TRIDENT-X/release/TRIDENT-X-vehicle-0.6.0-dev.jar
+          cp extracted/TRIDENT-X/release/TRIDENT-X-vehicle-0.6.0-dev.jar output/TRIDENT-X-0.6.0-dev-Fabric-1.21.1.jar
+          ls -lah output/
+          echo "Release JAR located"
+
+      # 13. VERIFY FINAL JAR
+
+      - name: Verify TRIDENT-X JAR
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import zipfile
+          from pathlib import Path
+
+          jar = Path("output/TRIDENT-X-0.6.0-dev-Fabric-1.21.1.jar")
+
+          if not jar.is_file():
+              raise RuntimeError("JAR not found")
+
+          if jar.stat().st_size == 0:
+              raise RuntimeError("Empty JAR")
+
+          with zipfile.ZipFile(jar) as archive:
+
+              if archive.testzip() is not None:
+                  raise RuntimeError("Corrupted JAR")
+
+              files = set(archive.namelist())
+
+              required = [
+                  "fabric.mod.json",
+                  "tridentx.client.json",
+                  "dev/tridentx/Trident.class",
+                  "dev/tridentx/Vehicle.class",
+                  "dev/tridentx/Bench.class",
+                  "dev/tridentx/Shell.class",
+                  "dev/tridentx/ReferenceBody.class",
+                  "dev/tridentx/Motion.class",
+                  "dev/tridentx/Sequence.class",
+                  "dev/tridentx/Systems.class",
+                  "dev/tridentx/Cabin.class",
+                  "dev/tridentx/Grip.class",
+                  "dev/tridentx/Tunnel.class",
+                  "dev/tridentx/Pulse.class",
+                  "dev/tridentx/PulseRenderer.class",
+                  "dev/tridentx/Audio.class",
+                  "dev/tridentx/CoreItem.class",
+                  "assets/tridentx/icon.png",
+                  "assets/tridentx/sounds.json",
+                  "assets/tridentx/lang/en_us.json",
+                  "assets/tridentx/lang/id_id.json",
+                  "assets/tridentx/models/item/core.json",
+                  "assets/tridentx/textures/item/core.png",
+                  "data/tridentx/recipe/core.json",
+                  "assets/tridentx/textures/entity/car.png",
+                  "assets/tridentx/textures/entity/helicopter.png",
+                  "assets/tridentx/textures/entity/submarine.png",
+                  "assets/tridentx/textures/entity/worm.png"
+              ]
+
+              for file in required:
+                  if file not in files:
+                      raise RuntimeError("Missing: " + file)
+
+                  if archive.getinfo(file).file_size == 0:
+                      raise RuntimeError("Empty: " + file)
+
+                  print("[OK]", file)
+
+              metadata = json.loads(
+                  archive.read("fabric.mod.json")
+              )
+
+              if metadata["id"] != "tridentx":
+                  raise RuntimeError("Invalid mod ID")
+
+              if metadata["version"] != "0.6.0-dev":
+                  raise RuntimeError("Invalid mod version")
+
+              if metadata["depends"]["minecraft"] != "1.21.1":
+                  raise RuntimeError("Invalid Minecraft version")
+
+              if metadata.get("icon") != "assets/tridentx/icon.png":
+                  raise RuntimeError("Invalid icon metadata")
+
+              recipe = json.loads(
+                  archive.read("data/tridentx/recipe/core.json")
+              )
+
+              if recipe["result"]["id"] != "tridentx:core":
+                  raise RuntimeError("Invalid crafting recipe")
+
+              sounds = [
+                  name for name in files
+                  if name.startswith("assets/tridentx/sounds/")
+                  and name.endswith(".ogg")
+              ]
+
+              if len(sounds) < 13:
+                  raise RuntimeError("Missing sound assets")
+
+              for sound in sounds:
+                  if archive.read(sound)[:4] != b"OggS":
+                      raise RuntimeError("Invalid audio: " + sound)
+
+              print("================================")
+              print("TRIDENT-X VALIDATION SUCCESSFUL")
+              print("================================")
+              print("Mod:", metadata["name"])
+              print("Version:", metadata["version"])
+              print("Minecraft: 1.21.1")
+              print("Core Item: Included")
+              print("Crafting Recipe: Included")
+              print("Sound Files:", len(sounds))
+              print("JAR Size:", jar.stat().st_size)
+              print("================================")
+          PY
+
+      # 14. UPLOAD FINAL JAR
+
+      - name: Upload TRIDENT-X JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: TRIDENT-X-v0.6.0-Fabric-1.21.1
+          path: output/*.jar
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+      # 15. UPLOAD ERROR REPORTS
+
+      - name: Upload Error Reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: TRIDENT-X-Error-Reports
+          path: |
+            extracted/TRIDENT-X/build.log
+            extracted/TRIDENT-X/build/reports/
+            extracted/TRIDENT-X/build/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # 16. BUILD SUMMARY
+
+      - name: Build Summary
+        if: success()
+        shell: bash
+        run: |
+          echo TRIDENT-X
+          echo BUILD_SUCCESSFUL
+          echo VERSION_0.6.0_DEV
+          echo MINECRAFT_1.21.1
+          echo FABRIC_LOADER
+          echo CORE_ITEM_INCLUDED
+          echo CRAFTING_RECIPE_INCLUDED
+          echo JAR_READY
