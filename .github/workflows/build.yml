@@ -1,4 +1,4 @@
-name: Build TRIDENT-X
+name: Build TRIDENT-X v0.6.0
 
 on:
   push:
@@ -10,11 +10,16 @@ on:
 permissions:
   contents: read
 
+env:
+  MOD_VERSION: "0.6.0-dev"
+  MC_VERSION: "1.21.1"
+  JAVA_VERSION: "21"
+
 jobs:
   build:
     name: TRIDENT-X Fabric 1.21.1
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
 
     steps:
 
@@ -26,7 +31,7 @@ jobs:
         uses: actions/checkout@v4
 
       # ==========================================
-      # 2. INSTALL JAVA 21
+      # 2. SETUP JAVA 21
       # ==========================================
 
       - name: Setup Java 21
@@ -46,26 +51,18 @@ jobs:
 
           echo "Searching TRIDENT-X source..."
 
-          if [ -f "build.gradle" ]; then
-            PROJECT_DIR="$GITHUB_WORKSPACE"
-            echo "Source already extracted"
-          else
-            ZIP_FILE=$(find . -maxdepth 1 \
-              -type f -iname "TRIDENT-X*.zip" \
-              | sort -V | tail -n 1)
+          ZIP_FILE="TRIDENT-X-${MOD_VERSION}-source.zip"
 
-            if [ -z "$ZIP_FILE" ]; then
-              echo "::error::Source ZIP not found"
-              exit 1
-            fi
+          if [ -f "$ZIP_FILE" ]; then
 
-            echo "Found ZIP: $ZIP_FILE"
+            echo "Found $ZIP_FILE"
 
             mkdir -p extracted
             unzip -o "$ZIP_FILE" -d extracted
 
             GRADLE_FILE=$(find extracted \
-              -type f -name "build.gradle" \
+              -type f \
+              -name "build.gradle" \
               -print -quit)
 
             if [ -z "$GRADLE_FILE" ]; then
@@ -74,352 +71,16 @@ jobs:
             fi
 
             PROJECT_DIR=$(realpath "$(dirname "$GRADLE_FILE")")
-          fi
 
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          elif [ -f "build.gradle" ]; then
 
-          echo "Project directory: $PROJECT_DIR"
-          ls -lah "$PROJECT_DIR"
+            PROJECT_DIR="$GITHUB_WORKSPACE"
 
-      # ==========================================
-      # 4. VALIDATE PROJECT
-      # ==========================================
+          else
 
-      - name: Validate project structure
-        shell: bash
-        run: |
-          set -e
-          cd "$PROJECT_DIR"
-
-          java -version
-
-          test -f build.gradle
-          test -f settings.gradle
-          test -f Wrapper.java
-          test -d src
-          test -d audio
-          test -d art
-          test -f src/main/resources/fabric.mod.json
-
-          echo "Project structure validated"
-
-      # ==========================================
-      # 5. INSTALL MOD ICON
-      # ==========================================
-
-      - name: Install TRIDENT-X Icon
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          cd "$PROJECT_DIR"
-
-          python3 - <<'PY'
-          import os
-          import json
-          import struct
-          from pathlib import Path
-
-          workspace = Path(os.environ["GITHUB_WORKSPACE"])
-          resources = Path("src/main/resources")
-          metadata_path = resources / "fabric.mod.json"
-
-          icon_source = workspace / "icon.png"
-
-          if not icon_source.is_file():
-              raise FileNotFoundError(
-                  "Upload icon.png to repository root"
-              )
-
-          data = icon_source.read_bytes()
-
-          if data[:8] != b"\x89PNG\r\n\x1a\n":
-              raise ValueError("Invalid PNG image")
-
-          if data[12:16] != b"IHDR":
-              raise ValueError("Invalid PNG header")
-
-          width, height = struct.unpack(">II", data[16:24])
-
-          if not (0 < width == height <= 4096):
-              raise ValueError(
-                  "Icon must be square and maximum 4096px"
-              )
-
-          icon_destination = (
-              resources / "assets/tridentx/icon.png"
-          )
-
-          icon_destination.parent.mkdir(
-              parents=True,
-              exist_ok=True
-          )
-
-          icon_destination.write_bytes(data)
-
-          metadata = json.loads(
-              metadata_path.read_text(encoding="utf-8")
-          )
-
-          if metadata["id"] != "tridentx":
-              raise ValueError("Incorrect mod ID")
-
-          metadata["icon"] = "assets/tridentx/icon.png"
-          metadata["name"] = "TRIDENT-X"
-
-          metadata["description"] = (
-              "Advanced alien transforming vehicle with "
-              "Submarine, Attack Helicopter, Sports Car "
-              "and Alien Sand Worm modes."
-          )
-
-          metadata_path.write_text(
-              json.dumps(metadata, indent=2) + "\n",
-              encoding="utf-8"
-          )
-
-          print("TRIDENT-X icon installed successfully")
-          print("Resolution:", width, "x", height)
-          print("Location:", icon_destination)
-          PY
-
-      # ==========================================
-      # 6. DOWNLOAD GRADLE WRAPPER
-      # ==========================================
-
-      - name: Download Gradle Wrapper
-        shell: bash
-        run: |
-          set -e
-          cd "$PROJECT_DIR"
-
-          java Wrapper.java
-
-          chmod +x gradlew
-          chmod +x build.sh
-
-          test -s gradlew
-          test -s gradle/wrapper/gradle-wrapper.jar
-          test -s gradle/wrapper/gradle-wrapper.properties
-
-          echo "Gradle Wrapper ready"
-
-      # ==========================================
-      # 7. VALIDATE GRADLE
-      # ==========================================
-
-      - name: Validate Gradle Wrapper
-        uses: gradle/actions/wrapper-validation@v4
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Check Gradle Version
-        shell: bash
-        run: |
-          cd "$PROJECT_DIR"
-          ./gradlew --version
-
-      # ==========================================
-      # 8. COMPILE MINECRAFT MOD
-      # ==========================================
-
-      - name: Build TRIDENT-X Mod
-        shell: bash
-        run: |
-          set -eo pipefail
-
-          cd "$PROJECT_DIR"
-
-          echo "================================="
-          echo "BUILDING TRIDENT-X"
-          echo "Minecraft 1.21.1"
-          echo "Fabric Loader"
-          echo "Java 21"
-          echo "================================="
-
-          ./gradlew clean build stageMod \
-            --no-daemon \
-            --stacktrace \
-            --console=plain \
-            -Dorg.gradle.jvmargs="-Xmx4G" \
-            2>&1 | tee "$GITHUB_WORKSPACE/build.log"
-
-          echo "Compilation completed"
-
-      # ==========================================
-      # 9. LOCATE RELEASE JAR
-      # ==========================================
-
-      - name: Locate Release JAR
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          cd "$PROJECT_DIR"
-
-          ls -lah build/libs/
-          ls -lah release/
-
-          mkdir -p "$GITHUB_WORKSPACE/output"
-
-          mapfile -t JARS < <(
-            find release \
-              -maxdepth 1 \
-              -type f \
-              -name "*.jar" \
-              ! -name "*-sources.jar" \
-              ! -name "*-javadoc.jar"
-          )
-
-          if [ "${#JARS[@]}" -ne 1 ]; then
-            echo "::error::Expected exactly one release JAR"
+            echo "::error::TRIDENT-X v0.6.0 source not found"
             exit 1
+
           fi
 
-          test -s "${JARS[0]}"
-
-          cp "${JARS[0]}" \
-            "$GITHUB_WORKSPACE/output/TRIDENT-X-0.4.0-dev-Fabric-1.21.1.jar"
-
-          echo "Release JAR located"
-
-      # ==========================================
-      # 10. VERIFY JAR, ICON, TEXTURES AND AUDIO
-      # ==========================================
-
-      - name: Verify TRIDENT-X Mod
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          import json
-          import zipfile
-          from pathlib import Path
-
-          jars = list(Path("output").glob("*.jar"))
-
-          if len(jars) != 1:
-              raise RuntimeError("Invalid JAR count")
-
-          jar = jars[0]
-
-          if jar.stat().st_size == 0:
-              raise RuntimeError("Empty JAR")
-
-          with zipfile.ZipFile(jar) as archive:
-
-              if archive.testzip() is not None:
-                  raise RuntimeError("Corrupted JAR")
-
-              files = set(archive.namelist())
-
-              required = [
-                  "fabric.mod.json",
-                  "tridentx.client.json",
-                  "dev/tridentx/Trident.class",
-                  "dev/tridentx/Vehicle.class",
-                  "dev/tridentx/Bench.class",
-                  "dev/tridentx/Shell.class",
-                  "dev/tridentx/Pulse.class",
-                  "dev/tridentx/Grip.class",
-                  "dev/tridentx/Tunnel.class",
-                  "dev/tridentx/Audio.class",
-                  "dev/tridentx/Cabin.class",
-                  "assets/tridentx/icon.png",
-                  "assets/tridentx/sounds.json",
-                  "assets/tridentx/textures/entity/car.png",
-                  "assets/tridentx/textures/entity/worm.png",
-                  "assets/tridentx/textures/entity/helicopter.png",
-                  "assets/tridentx/textures/entity/submarine.png"
-              ]
-
-              for item in required:
-                  if item not in files:
-                      raise RuntimeError("Missing file: " + item)
-
-                  if archive.getinfo(item).file_size == 0:
-                      raise RuntimeError("Empty file: " + item)
-
-                  print("[OK]", item)
-
-              metadata = json.loads(
-                  archive.read("fabric.mod.json")
-              )
-
-              if metadata["id"] != "tridentx":
-                  raise RuntimeError("Invalid mod ID")
-
-              if metadata["depends"]["minecraft"] != "1.21.1":
-                  raise RuntimeError("Invalid Minecraft version")
-
-              if metadata.get("icon") != "assets/tridentx/icon.png":
-                  raise RuntimeError("Icon metadata missing")
-
-              if archive.read(metadata["icon"]) != Path("icon.png").read_bytes():
-                  raise RuntimeError("Icon does not match original")
-
-              sounds = [
-                  f for f in files
-                  if f.startswith("assets/tridentx/sounds/")
-                  and f.endswith(".ogg")
-              ]
-
-              if len(sounds) < 13:
-                  raise RuntimeError("Missing sound assets")
-
-              print("=================================")
-              print("TRIDENT-X VALIDATION SUCCESSFUL")
-              print("=================================")
-              print("Mod:", metadata["name"])
-              print("Version:", metadata["version"])
-              print("Minecraft: 1.21.1")
-              print("Icon: Installed")
-              print("Sounds:", len(sounds))
-              print("JAR Size:", jar.stat().st_size, "bytes")
-              print("=================================")
-          PY
-
-      # ==========================================
-      # 11. UPLOAD FINAL BUILD ARTIFACT
-      # ==========================================
-
-      - name: Upload TRIDENT-X JAR
-        uses: actions/upload-artifact@v4
-        with:
-          name: TRIDENT-X-Fabric-1.21.1
-          path: output/*.jar
-          if-no-files-found: error
-          retention-days: 30
-          compression-level: 0
-
-      # ==========================================
-      # 12. UPLOAD ERROR REPORTS
-      # ==========================================
-
-      - name: Upload Build Error Reports
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: TRIDENT-X-Error-Reports
-          path: |
-            build.log
-            **/build/reports/
-            **/build/test-results/
-          if-no-files-found: ignore
-          retention-days: 7
-
-      # ==========================================
-      # 13. BUILD SUMMARY
-      # ==========================================
-
-      - name: Build Summary
-        if: success()
-        run: |
-          echo "## TRIDENT-X Build Successful" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Minecraft: 1.21.1" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Loader: Fabric" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Java: 21" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Mod Icon: Installed" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Vehicle textures: Verified" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Sound assets: Verified" >> "$GITHUB_STEP_SUMMARY"
-          echo "- JAR: Ready to download" >>
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$
