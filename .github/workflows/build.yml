@@ -1,55 +1,89 @@
-name: Build TRIDENT-X v0.9.0 FIX
+name: TRIDENT-X v0.9.0 STABLE BUILD
 
 on:
   push:
-    branches:
-      - main
-      - master
+    branches: [main, master]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-env:
-  MOD_VERSION: "0.9.0-dev"
-  MC_VERSION: "1.21.1"
-
 jobs:
   build:
-    name: TRIDENT-X Fabric Build
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
     steps:
-
-      # ==========================================
-      # 1. CHECKOUT REPOSITORY
-      # ==========================================
-
       - name: Checkout Repository
-        uses: actions/checkout@v5
-
-      # ==========================================
-      # 2. SETUP JAVA 21 UPDATED
-      # ==========================================
+        uses: actions/checkout@v4
 
       - name: Setup Java 21
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
-          architecture: x64
-          check-latest: true
 
-      - name: Verify Java Installation
+      - name: Extract Source
         run: |
+          set -e
+          ls -lah
+          unzip -o TRIDENT-X-0.9.0-dev-source.zip -d extracted
+          test -f extracted/TRIDENT-X/build.gradle
+          ls -lah extracted/TRIDENT-X
+
+      - name: Install Icon
+        run: |
+          python3 - <<'PY'
+          import json
+          import shutil
+          from pathlib import Path
+
+          root = Path("extracted/TRIDENT-X/src/main/resources")
+          icon = Path("icon.png")
+
+          if not icon.exists():
+              icon = root / "assets/tridentx/textures/item/core.png"
+
+          dest = root / "assets/tridentx/icon.png"
+          dest.parent.mkdir(parents=True, exist_ok=True)
+
+          shutil.copyfile(icon, dest)
+
+          file = root / "fabric.mod.json"
+          data = json.loads(file.read_text())
+
+          data["name"] = "TRIDENT-X"
+          data["icon"] = "assets/tridentx/icon.png"
+
+          file.write_text(json.dumps(data, indent=2))
+
+          print("Icon installed")
+          PY
+
+      - name: Prepare Gradle Wrapper
+        working-directory: extracted/TRIDENT-X
+        run: |
+          set -e
           java -version
-          javac -version
+          java Wrapper.java
+          chmod +x gradlew
+          chmod +x build.sh
+          test -s gradle/wrapper/gradle-wrapper.jar
 
-      # ==========================================
-      # 3. EXTRACT SOURCE
-      # ==========================================
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@v4
 
-      - name: Extract TRIDENT-X Source
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Minecraft Mod
+        working-directory: extracted/TRIDENT-X
         shell: bash
-        run
+        run: |
+          set -eo pipefail
+          ./gradlew clean build stageMod --no-daemon --stacktrace --console=plain 2>&1 | tee build.log
+
+      - name: Find Release JAR
+        run: |
+          set -e
+          mkdir
